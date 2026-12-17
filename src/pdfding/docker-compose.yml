@@ -133,6 +133,12 @@ services:
       - -c
       - |
         set -e
+        # gunicorn's control server wants a writable HOME; the
+        # image's /home/nonroot is root-owned, so point HOME at
+        # /tmp (ephemeral inside the container). Without this,
+        # every boot logs a non-fatal "Control server error:
+        # [Errno 13] Permission denied: '/home/nonroot/.gunicorn'".
+        export HOME=/tmp
         DB=/home/nonroot/pdfding/db
         MEDIA=/home/nonroot/pdfding/media
         mkdir -p "$$DB" "$$MEDIA"
