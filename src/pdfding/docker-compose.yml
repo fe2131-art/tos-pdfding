@@ -1,0 +1,188 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # PdfDing: self-hosted PDF manager, viewer and editor
+    # (Django + gunicorn), packaged unmodified from the official
+    # mrmn/pdfding Docker Hub image, version-pinned to v1.15.1
+    # for amd64 and arm64 (verified from the Docker Hub tag API
+    # 2026-12-17; index digest
+    # sha256:d1f301ed254f7bf82cbb2c8f0320ed483a16863d441587a82f94a8bd68fa7a6b),
+    # not latest. AGPL-3.0 licensed (see upstream-LICENSE.txt)
+    # and the PdfDing name is a trademark of its owner (see the
+    # .lang, disclosed in all 26 languages). One container, one
+    # published port: only the web UI (8000 inside the
+    # container) is published, at <NAS>:19400. No external
+    # database is used: the default is embedded SQLite
+    # (DATABASE_TYPE unset; db.sqlite3 plus the huey task queue
+    # tasks.sqlite3), and media files live under media/ (see
+    # below). PostgreSQL is an optional upstream alternative
+    # and is NOT configured in this package.
+    image: mrmn/pdfding:v1.15.1
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder holds everything that must persist:
+    # db/ (db.sqlite3, tasks.sqlite3, secret-key.txt, the
+    # generated Django SECRET_KEY, and admin-credentials.txt,
+    # the generated administrator password, see below) and
+    # media/ (the uploaded PDFs). Both live under
+    # /home/nonroot/pdfding/, the home of the image's nonroot
+    # user, so they are writable as uid 1000. BACK UP the data
+    # folder and keep it private: anyone who can read it can
+    # read every PDF, the accounts database and the SECRET_KEY.
+    # Deleting the app data folder deletes all PDFs and
+    # accounts. Deleting only secret-key.txt generates a new
+    # random SECRET_KEY on the next start (all sessions are
+    # then invalidated and every user must sign in again).
+    # Deleting only admin-credentials.txt does NOT reset the
+    # administrator password (the account already exists);
+    # use the password reset in the web UI instead.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/db:/home/nonroot/pdfding/db
+      - /Volume1/DockerAppData/__APP_ID__/media:/home/nonroot/pdfding/media
+    # Web UI only (8000 inside the container) at <NAS>:19400.
+    # There is no default account and no default password:
+    # on first start an administrator account
+    # (admin@pdfding.local) is created automatically with a
+    # random password stored in admin-credentials.txt in the
+    # app data folder (mode 600, see below); sign in with
+    # that email and password, then change the password in
+    # your account settings. Registration is closed by
+    # default (DISABLE_USER_SIGNUP=TRUE below); only the
+    # administrator can create further users, from the admin
+    # area. Traffic is plain unencrypted HTTP, so use it only
+    # on a trusted LAN and never expose it to the internet
+    # (see the .lang, disclosed in all 26 languages). This is
+    # the only published port.
+    ports:
+      - "19400:8000"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+      # HOST_NAME is the list of hosts PdfDing answers on
+      # (upstream prod settings build ALLOWED_HOSTS from it,
+      # and an unset HOST_NAME answers every request with
+      # 400). A NAS is reached under an address this package
+      # cannot know in advance, so the wildcard answers on
+      # any host; the app stays LAN-only and plain HTTP (see
+      # the .lang). Do not set a single hostname here unless
+      # the NAS is always reached under it.
+      - HOST_NAME=*
+      # CSRF_COOKIE_SECURE and SESSION_COOKIE_SECURE default
+      # to TRUE upstream, which requires HTTPS; this package
+      # serves plain HTTP on a trusted LAN, so both are FALSE
+      # (upstream docker run example sets both FALSE for the
+      # same reason). Do not set them TRUE without putting an
+      # HTTPS reverse proxy in front, or sign-in will break.
+      - CSRF_COOKIE_SECURE=FALSE
+      - SESSION_COOKIE_SECURE=FALSE
+      # HOST_PORT is the port gunicorn binds inside the
+      # container (upstream entrypoint default 8000).
+      - HOST_PORT=8000
+      # DISABLE_USER_SIGNUP=TRUE is DELIBERATE. The first
+      # administrator is created automatically by the
+      # entrypoint below, so registration can stay closed
+      # from the first start; the administrator creates
+      # further users from the admin area. This avoids an
+      # open registration on a LAN app (the upstream
+      # default is open, DISABLE_USER_SIGNUP=FALSE).
+      - DISABLE_USER_SIGNUP=TRUE
+      # NOTE: SECRET_KEY is deliberately NOT set here. The
+      # entrypoint below generates it on first start and
+      # exports it to Django, so no credential ever appears
+      # in this file.
+      # NOTE: DATABASE_TYPE is deliberately NOT set: unset
+      # means the embedded SQLite default (db.sqlite3).
+    # user: "1000:1000" is DELIBERATE (V1 remediation). The
+    # image's own Dockerfile already ends with USER nonroot
+    # (uid 1000), and the official docker run example mounts
+    # the data folders under /home/nonroot/pdfding/. All
+    # writable paths live under the two mounted volumes (see
+    # above). No privileged mode, host networking or device
+    # access is needed. This non-root user is disclosed in the
+    # .lang in all 26 languages and in the submission Remarks.
+    user: "1000:1000"
+    # No credential is packaged. On first start a random
+    # 64-character hexadecimal Django SECRET_KEY is generated
+    # into secret-key.txt in the db volume (mode 600, never
+    # printed to the container log) and exported as
+    # SECRET_KEY to Django; on later starts the stored key is
+    # re-read, so restarting never invalidates sessions.
+    # A random 48-character hexadecimal administrator
+    # password is generated into admin-credentials.txt in
+    # the db volume (mode 600, never printed to the log) and
+    # used to create the administrator account
+    # (admin@pdfding.local) with Django's createsuperuser
+    # --noinput after the first migration; on later starts
+    # the stored password is re-read and the account already
+    # exists, so createsuperuser is a no-op (|| true) and
+    # the password never changes. The upstream make_admin
+    # command cannot do this: it only promotes an existing
+    # signed-up user. Deleting admin-credentials.txt does
+    # not reset the password; use the password reset in the
+    # web UI. Keep both files safe: anyone who can read
+    # them can forge session cookies or sign in as admin.
+    # The credentials are generated with the image's own
+    # python (secrets.token_hex), following the pipeline's
+    # own precedent (chhoto-url admin-password.txt,
+    # activemq admin-credentials.txt, eonvelope
+    # createsuperuser). They appear in no packaged file
+    # and are never logged.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        DB=/home/nonroot/pdfding/db
+        MEDIA=/home/nonroot/pdfding/media
+        mkdir -p "$$DB" "$$MEDIA"
+        KEY_FILE="$$DB/secret-key.txt"
+        KEY=$$(cat "$$KEY_FILE" 2>/dev/null | head -n 1 | tr -d ' \t\r\n')
+        case "$$KEY" in
+          *[!0-9a-f]*|'') KEY="" ;;
+        esac
+        if [ "$${#KEY}" -ne 64 ]; then
+          KEY=$$(python -c 'import secrets; print(secrets.token_hex(32))')
+          umask 077
+          printf '%s\n' "$$KEY" > "$$KEY_FILE"
+          chmod 600 "$$KEY_FILE"
+        fi
+        export SECRET_KEY="$$KEY"
+        unset KEY
+        PW_FILE="$$DB/admin-credentials.txt"
+        PW=$$(cat "$$PW_FILE" 2>/dev/null | head -n 1 | tr -d ' \t\r\n')
+        case "$$PW" in
+          *[!0-9a-f]*|'') PW="" ;;
+        esac
+        if [ "$${#PW}" -ne 48 ]; then
+          PW=$$(python -c 'import secrets; print(secrets.token_hex(24))')
+          umask 077
+          printf '%s\n' "$$PW" > "$$PW_FILE"
+          chmod 600 "$$PW_FILE"
+        fi
+        export DJANGO_SUPERUSER_USERNAME=admin
+        export DJANGO_SUPERUSER_EMAIL=admin@pdfding.local
+        export DJANGO_SUPERUSER_PASSWORD="$$PW"
+        unset PW
+        python pdfding/manage.py migrate --noinput
+        python pdfding/manage.py createsuperuser --noinput || true
+        exec ./entrypoint.sh
+    healthcheck:
+      # Upstream defines no HEALTHCHECK, but the app exposes
+      # an unauthenticated /healthz endpoint (upstream
+      # core/views.py HealthView, core/urls.py) that answers
+      # 200 in normal mode. Alpine ships busybox wget.
+      # Proxy variables are removed so they cannot divert
+      # the probe. The login page (GET /) redirects
+      # unauthenticated visitors to /accountlogin/, so / is
+      # not a usable probe.
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -qO- http://127.0.0.1:8000/healthz || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 19400
+    protocol: http
